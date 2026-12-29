@@ -1,9 +1,12 @@
 package middleware
 
 import (
+	"context"
+	"log"
 	"net/http"
 
 	"onprem_release/internal/httpx"
+	"onprem_release/internal/model"
 	"onprem_release/internal/store"
 )
 
@@ -24,7 +27,44 @@ import (
 func Audit(s *store.Store) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			httpx.NotImplemented(w, "task A6: Audit")
+			// Siapkan wadah identitas agar Login atau AuthN bisa mengisinya selama request diproses.
+			info := &model.AuditInfo{}
+
+			// Taruh wadah itu di context sebelum memanggil handler berikutnya.
+			ctx := model.ContextWithAuditInfo(r.Context(), info)
+			r = r.WithContext(ctx)
+
+			// Bungkus response agar status akhir (misalnya 401 atau 403) bisa dicatat.
+			recorder := httpx.NewStatusRecorder(w)
+
+			// Jalankan middleware dan handler berikutnya; mereka dapat mengisi info identitas.
+			next.ServeHTTP(recorder, r)
+
+			// Ambil username untuk audit dan batasi sesuai kapasitas kolom VARCHAR(50).
+			username := info.Username
+			usernameRunes := []rune(username)
+			if len(usernameRunes) > 50 {
+				username = string(usernameRunes[:50])
+			}
+
+			// Bentuk satu catatan dari request dan status; body, password, dan token tidak disalin.
+			entry := model.AuditLog{
+				UserID:     info.UserID,
+				Username:   username,
+				Method:     r.Method,
+				Path:       r.URL.Path,
+				Query:      r.URL.RawQuery,
+				StatusCode: recorder.Status,
+				IPAddress:  httpx.ClientIP(r),
+				UserAgent:  r.UserAgent(),
+			}
+
+			// Simpan log meskipun context request dibatalkan karena client terputus.
+			auditCtx := context.WithoutCancel(r.Context())
+			if err := s.InsertAuditLog(auditCtx, entry); err != nil {
+				// Laporkan kegagalan penyimpanan di server tanpa membocorkan detail ke client.
+				log.Printf("audit: failed to insert request log: %v", err)
+			}
 		})
 	}
 }
