@@ -1,6 +1,6 @@
 package auth
 
-import "onprem_release/internal/todo"
+import "golang.org/x/crypto/bcrypt" // Mengimpor bcrypt, algoritma yang dipakai untuk membuat dan mengecek password hash.
 
 // TASK A2 — password hashing.
 //
@@ -13,9 +13,21 @@ import "onprem_release/internal/todo"
 // Test it with: go test ./internal/auth -run Password -v
 
 func HashPassword(password string) (string, error) {
-	return "", todo.ErrNotImplemented
+// Menerima password asli dan mengembalikan hash berbentuk string, atau error jika gagal.
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost) 
+	// Mengubah password menjadi byte, lalu membuat hash bcrypt.
+    // bcrypt.DefaultCost menentukan tingkat kerja hashing; bcrypt juga memakai salt acak.
+
+	if err != nil {     // Mengecek apakah proses hashing gagal.
+		return "", err  // Mengembalikan error ke pemanggil.
+	}
+	return string(hash), nil     // Mengubah hasil hash menjadi string agar bisa disimpan di database.
 }
 
 func CheckPassword(password, hash string) bool {
-	return false
+// Menerima password yang dicoba dan hash dari database; hasilnya true atau false.
+
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	// Membandingkan password yang dicoba dengan hash tersimpan.
+    // bcrypt menghasilkan nil jika cocok; jika tidak cocok atau hash rusak, hasilnya false.
 }
