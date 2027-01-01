@@ -39,7 +39,32 @@ func (s *Store) AllParticipants(ctx context.Context) ([]model.Participant, error
 // status_code, ip_address, user_agent (id and timestamp are filled in automatically).
 // An empty username must be stored as NULL (hint: NULLIF($n, ”)).
 func (s *Store) InsertAuditLog(ctx context.Context, l model.AuditLog) error {
-	return todo.ErrNotImplemented
+	// Exec menjalankan INSERT karena query ini hanya menyimpan data dan tidak mengambil hasil.
+	_, err := s.DB.Exec(ctx, `
+		INSERT INTO audit_logs
+			(user_id, username, method, path, query, status_code, ip_address, user_agent)
+		VALUES
+			($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8)
+	`,
+		// UserID berupa pointer agar nil bisa disimpan sebagai SQL NULL untuk request anonim.
+		l.UserID,
+		// NULLIF pada query mengubah username kosong menjadi SQL NULL.
+		l.Username,
+		// Parameter berikutnya mengisi detail request; semuanya dikirim sebagai nilai terpisah.
+		l.Method,
+		l.Path,
+		l.Query,
+		l.StatusCode,
+		l.IPAddress,
+		l.UserAgent,
+	)
+	if err != nil {
+		// Kembalikan error agar pemanggil dapat mencatat kegagalan penyimpanan audit.
+		return err
+	}
+
+	// INSERT berhasil; tidak ada nilai lain yang perlu dikembalikan.
+	return nil
 }
 
 // TASK S5 — save a release and return its new id.
