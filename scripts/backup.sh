@@ -1,23 +1,75 @@
 #!/bin/sh
 # TASK B1 — take a backup of the database.  Run with:  make backup
-#
-# Steps, in this order:
-#  1. create the backup folder (BACKUP_DIR, default "backups") with permission 700
-#  Tip: put `umask 077` near the top, then every file the script creates is owner-only.
-#  2. dump the database:   docker compose exec -T db sh -c 'pg_dump ...' | gzip > <file>
-#     file name: backup_YYYYmmdd_HHMMSS.sql.gz
-#     use --clean --if-exists --no-owner --no-privileges so a restore replaces the tables
-#     and also works on another machine
-#  3. make sure the file is a valid, non-empty dump (gzip -t, and it contains "CREATE TABLE");
-#     a failed pg_dump still leaves a tiny valid .gz, so a bare exit code is not enough
-#     (tip: dump to <file>.part first and rename it only after the check passes)
-#  4. write the SHA-256 checksum next to it: <file>.sha256  in the format "<hex>  <file name>"
-#     (sha256sum on Linux, shasum -a 256 on macOS)
-#  5. set permission 600 on the backup and on the checksum file
-#  6. keep only the newest N backups, N = `go run ./cmd/policy retention_count`
-# Check your work with: make check-backup
 set -eu
-BACKUP_DIR="${BACKUP_DIR:-backups}"
+umask 077
 
-echo "TODO: write scripts/backup.sh (see the steps above)" >&2
-exit 1
+# Muat .env jika skrip dijalankan langsung tanpa Makefile.
+if [ -z "${DB_USER:-}" ] && [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+
+# Menentukan folder penyimpanan backup.
+BACKUP_DIR="${BACKUP_DIR:-backups}"
+BACKUP_DIR="${BACKUP_DIR%/}"
+
+# Menghitung checksum SHA-256 untuk memeriksa integritas file.
+sum256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1"
+  else
+    echo "error: sha256sum or shasum not found" >&2
+    exit 1
+  fi
+}
+
+# 1. Buat folder backup dengan permission 700 (owner-only).
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+# 2. Dump database ke file sementara (.part) lalu kompres dengan gzip.
+STAMP="$(date +%Y%m%d_%H%M%S)"
+TARGET="$BACKUP_DIR/backup_${STAMP}.sql.gz"
+TMP_FILE="${TARGET}.part"
+
+# Menghapus file sementara jika proses berhenti.
+cleanup() {
+  rm -f "$TMP_FILE"
+}
+trap cleanup EXIT INT TERM
+
+# Mengambil database PostgreSQL menggunakan pg_dump, mengompres hasilnya dengan gzip.
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges' \
+  | gzip > "$TMP_FILE"
+
+# 3. Validasi file non-empty, integritas gzip, dan keberadaan CREATE TABLE.
+if [ ! -s "$TMP_FILE" ] || ! gzip -t "$TMP_FILE" 2>/dev/null; then
+  echo "error: backup archive is empty or failed gzip integrity check" >&2
+  exit 1
+fi
+if ! gunzip -c "$TMP_FILE" | grep -q "CREATE TABLE"; then
+  echo "error: backup dump does not contain CREATE TABLE" >&2
+  exit 1
+fi
+
+# Memindahkan file sementara menjadi file backup akhir.
+mv "$TMP_FILE" "$TARGET"
+
+# 4. Tulis checksum SHA-256 dengan format "<hex>  <nama_file>".
+HASH="$(sum256 "$TARGET" | awk '{print $1}')"
+printf '%s  %s\n' "$HASH" "$(basename "$TARGET")" > "${TARGET}.sha256"
+
+# 5. Set permission 600 pada file backup dan file checksum.
+chmod 600 "$TARGET" "${TARGET}.sha256"
+
+# 6. Simpan hanya N backup terbaru sesuai retention_count di policy.json.
+KEEP="$(go run ./cmd/policy retention_count)"
+ls -1t "$BACKUP_DIR"/backup_*.sql.gz 2>/dev/null | tail -n +"$((KEEP + 1))" | while IFS= read -r OLD; do
+  [ -n "$OLD" ] || continue
+  rm -f "$OLD" "${OLD}.sha256"
+done
+
+echo "Backup created: $TARGET"
