@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"onprem_release/internal/model"
-	"onprem_release/internal/todo"
-
 	"github.com/jackc/pgx/v5"
+	"onprem_release/internal/model"
 )
 
 // The five queries below are YOURS. Study ListAuditLogs and LatestRelease in store.go
