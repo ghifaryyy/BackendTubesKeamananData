@@ -66,7 +66,7 @@ printf '%s  %s\n' "$HASH" "$(basename "$TARGET")" > "${TARGET}.sha256"
 chmod 600 "$TARGET" "${TARGET}.sha256"
 
 # 6. Simpan hanya N backup terbaru sesuai retention_count di policy.json.
-KEEP="$(go run ./cmd/policy retention_count)"
+KEEP="$(go run ./cmd/policy retention_count | tr -d '[:space:]')"
 ls -1t "$BACKUP_DIR"/backup_*.sql.gz 2>/dev/null | tail -n +"$((KEEP + 1))" | while IFS= read -r OLD; do
   [ -n "$OLD" ] || continue
   rm -f "$OLD" "${OLD}.sha256"
